@@ -26,14 +26,17 @@ class APIKeyAuthentication(authentication.BaseAuthentication):
     def get_api_token(self, request):
         return request.headers.get(self.auth_header_name)
 
+    @staticmethod
+    def active_tokens():
+        return APIToken.objects.filter(
+            Q(expired_at__gt=timezone.now()) | Q(expired_at__isnull=True),
+            is_active=True,
+            user__is_active=True,
+        )
+
     def validate_api_token(self, token):
         try:
-            api_token = APIToken.objects.get(
-                Q(Q(expired_at__gt=timezone.now()) | Q(expired_at__isnull=True)),
-                token=token,
-                is_active=True,
-                user__is_active=True,
-            )
+            api_token = self.active_tokens().get(token=token)
         except APIToken.DoesNotExist:
             raise AuthenticationFailed("Given API token is not valid")
 

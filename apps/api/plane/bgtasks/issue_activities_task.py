@@ -16,6 +16,7 @@ from django.utils import timezone
 
 # Module imports
 from plane.app.serializers import IssueActivitySerializer
+from plane.bgtasks.agent_notification_task import publish_comment_mentions
 from plane.bgtasks.notification_task import notifications
 from plane.db.models import (
     CommentReaction,
@@ -1643,6 +1644,9 @@ def issue_activity(
                 requested_data=requested_data,
                 current_instance=current_instance,
             )
+
+        if type in ("comment.activity.created", "comment.activity.updated") and issue_activities_created:
+            publish_comment_mentions.delay(str(issue_activities_created[0].id))
 
         return
     except Exception as e:

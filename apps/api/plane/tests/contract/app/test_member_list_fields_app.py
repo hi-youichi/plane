@@ -11,7 +11,7 @@ The views pass ``fields=("id", "member", "role")`` to ``WorkSpaceMemberSerialize
 import pytest
 from rest_framework.test import APIClient
 
-from plane.db.models import Project, ProjectMember, WorkspaceMember
+from plane.db.models import BotTypeEnum, Issue, IssueAssignee, Project, ProjectMember, State, WorkspaceMember
 from plane.tests.factories import UserFactory
 
 ALLOWED = {"id", "member", "role"}
@@ -90,3 +90,30 @@ class TestNonGuestMemberFields:
         assert response.data
         for row in response.data:
             assert set(row) == PROJECT_LIST_FIELDS
+
+    def test_assign_agent_using_the_project_roster(self, session_client, workspace, create_user, settings, mock_celery):
+        settings.WEB_URL = "http://testserver"
+        project = Project.objects.create(name="Support", identifier="SUP", workspace=workspace)
+        ProjectMember.objects.create(project=project, member=create_user, role=20)
+
+        agent = UserFactory(is_bot=True, bot_type=BotTypeEnum.AGENT, is_active=True)
+        seed_bot = UserFactory(is_bot=True, bot_type=BotTypeEnum.WORKSPACE_SEED, is_active=True)
+        disabled_agent = UserFactory(is_bot=True, bot_type=BotTypeEnum.AGENT, is_active=False)
+        for bot in (agent, seed_bot, disabled_agent):
+            WorkspaceMember.objects.create(workspace=workspace, member=bot, role=5)
+            ProjectMember.objects.create(project=project, member=bot, role=15)
+
+        project_url = f"/api/workspaces/{workspace.slug}/projects/{project.id}/"
+        roster = session_client.get(project_url + "members/")
+        assert roster.status_code == 200
+        assert {str(row["member"]) for row in roster.data} == {str(create_user.id), str(agent.id)}
+        workspace_roster = session_client.get(f"/api/workspaces/{workspace.slug}/members/")
+        assert any(str(row["member"]["id"]) == str(agent.id) for row in workspace_roster.data)
+
+        state = State.objects.create(project=project, name="Backlog", group="backlog", default=True)
+        issue = Issue.objects.create(project=project, state=state, name="Needs triage")
+        response = session_client.patch(
+            project_url + f"issues/{issue.id}/", {"assignee_ids": [str(agent.id)]}, format="json"
+        )
+        assert response.status_code == 204
+        assert IssueAssignee.objects.filter(issue=issue, assignee=agent).exists()

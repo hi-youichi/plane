@@ -31,6 +31,7 @@ from rest_framework.response import Response
 from plane.app.views.base import BaseAPIView
 from plane.app.permissions import ROLE, WorkspaceUserPermission
 from plane.db.models import (
+    BotTypeEnum,
     Workspace,
     Project,
     Issue,
@@ -379,9 +380,10 @@ class SearchEndpoint(BaseAPIView):
                     users = (
                         ProjectMember.objects.filter(
                             q,
+                            Q(member__is_bot=False)
+                            | Q(member__is_bot=True, member__bot_type=BotTypeEnum.AGENT, member__is_active=True),
                             is_active=True,
                             workspace__slug=slug,
-                            member__is_bot=False,
                             project_id=project_id,
                         )
                         .annotate(
