@@ -41,6 +41,7 @@ from plane.app.serializers import (
     ProjectUserPropertySerializer,
 )
 from plane.bgtasks.issue_activities_task import issue_activity
+from plane.events.workitems import bulk_update_workitems, delete_workitem
 from plane.bgtasks.issue_description_version_task import issue_description_version_task
 from plane.bgtasks.recent_visited_task import recent_visited_task
 from plane.bgtasks.webhook_task import model_activity
@@ -409,6 +410,7 @@ class IssueViewSet(BaseViewSet):
         serializer = IssueCreateSerializer(
             data=request.data,
             context={
+                "request": request,
                 "project_id": project_id,
                 "workspace_id": project.workspace_id,
                 "default_assignee_id": project.default_assignee_id,
@@ -677,7 +679,9 @@ class IssueViewSet(BaseViewSet):
 
         current_instance = json.dumps(IssueDetailSerializer(issue).data, cls=DjangoJSONEncoder)
 
-        serializer = IssueCreateSerializer(issue, data=request.data, partial=True, context={"project_id": project_id})
+        serializer = IssueCreateSerializer(
+            issue, data=request.data, partial=True, context={"project_id": project_id, "request": request}
+        )
         if serializer.is_valid():
             serializer.save()
             # Read-only fields are ignored on save, so they are not reported as changes either.
@@ -719,7 +723,7 @@ class IssueViewSet(BaseViewSet):
     def destroy(self, request, slug, project_id, pk=None):
         issue = Issue.objects.get(workspace__slug=slug, project_id=project_id, pk=pk)
 
-        issue.delete()
+        delete_workitem(issue, actor_id=request.user.id, source="web")
         # delete the issue from recent visits
         UserRecentVisit.objects.filter(
             project_id=project_id,
@@ -1180,7 +1184,9 @@ class IssueBulkUpdateDateEndpoint(BaseAPIView):
                 issues_to_update.append(issue)
 
         # Bulk update issues
-        Issue.objects.bulk_update(issues_to_update, ["start_date", "target_date"])
+        bulk_update_workitems(
+            issues_to_update, ["start_date", "target_date"], actor_id=request.user.id, source="web"
+        )
 
         return Response({"message": "Issues updated successfully"}, status=status.HTTP_200_OK)
 

@@ -21,6 +21,7 @@ from plane.app.serializers import IssueCommentSerializer, CommentReactionSeriali
 from plane.app.permissions import allow_permission, issue_hidden_from_guest, ROLE
 from plane.db.models import IssueComment, ProjectMember, CommentReaction, Project, Issue
 from plane.bgtasks.issue_activities_task import issue_activity
+from plane.events.workitems import delete_comment
 from plane.utils.host import base_host
 from plane.bgtasks.webhook_task import model_activity
 from .relation import issue_in_project
@@ -117,7 +118,7 @@ class IssueCommentViewSet(BaseViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         data = {key: request.data[key] for key in COMMENT_WRITABLE_FIELDS if key in request.data}
-        serializer = IssueCommentSerializer(data=data)
+        serializer = IssueCommentSerializer(data=data, context={"request": request})
         if serializer.is_valid():
             serializer.save(project_id=project_id, issue_id=issue_id, actor=request.user)
             issue_activity.delay(
@@ -152,7 +153,7 @@ class IssueCommentViewSet(BaseViewSet):
         data = {key: request.data[key] for key in COMMENT_WRITABLE_FIELDS if key in request.data}
         requested_data = json.dumps(data, cls=DjangoJSONEncoder)
         current_instance = json.dumps(IssueCommentSerializer(issue_comment).data, cls=DjangoJSONEncoder)
-        serializer = IssueCommentSerializer(issue_comment, data=data, partial=True)
+        serializer = IssueCommentSerializer(issue_comment, data=data, partial=True, context={"request": request})
         if serializer.is_valid():
             if "comment_html" in data and data["comment_html"] != issue_comment.comment_html:
                 serializer.save(edited_at=timezone.now())
@@ -188,7 +189,7 @@ class IssueCommentViewSet(BaseViewSet):
             workspace__slug=slug, project_id=project_id, issue_id=issue_id, issue__project_id=project_id, pk=pk
         )
         current_instance = json.dumps(IssueCommentSerializer(issue_comment).data, cls=DjangoJSONEncoder)
-        issue_comment.delete()
+        delete_comment(issue_comment, actor_id=request.user.id, source="web")
         issue_activity.delay(
             type="comment.activity.deleted",
             requested_data=json.dumps({"comment_id": str(pk)}),

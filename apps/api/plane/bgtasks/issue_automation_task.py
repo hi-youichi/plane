@@ -18,6 +18,7 @@ from django.utils import timezone
 from plane.bgtasks.issue_activities_task import issue_activity
 from plane.db.models import IntakeIssue, Issue, Project, State
 from plane.db.models.intake import IntakeIssueStatus
+from plane.events.workitems import bulk_update_workitems
 from plane.utils.exception_logger import log_exception
 
 logger = logging.getLogger("plane.worker")
@@ -69,7 +70,7 @@ def archive_old_issues():
 
                 # Bulk Update the issues and log the activity
                 if issues_to_update:
-                    Issue.objects.bulk_update(issues_to_update, ["archived_at"], batch_size=100)
+                    bulk_update_workitems(issues_to_update, ["archived_at"], actor_id=None, source="automation")
                     _ = [
                         issue_activity.delay(
                             type="issue.activity.updated",
@@ -132,7 +133,7 @@ def close_old_issues():
 
                 # Bulk Update the issues and log the activity
                 if issues_to_update:
-                    Issue.objects.bulk_update(issues_to_update, ["state"], batch_size=100)
+                    bulk_update_workitems(issues_to_update, ["state"], actor_id=None, source="automation")
                     [
                         issue_activity.delay(
                             type="issue.activity.updated",

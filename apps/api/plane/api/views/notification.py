@@ -18,6 +18,7 @@ from plane.api.views.base import BaseAPIView
 from plane.api.views.issue import visible_issue_q
 from plane.bgtasks.agent_notification_task import agent_notification_stream_key
 from plane.db.models import BotTypeEnum, Issue, IssueComment, WorkspaceMember
+from plane.events.stream import event_selection, start_positions, stream_events
 from plane.settings.redis import redis_instance
 
 
@@ -76,8 +77,14 @@ class AgentNotificationStreamEndpoint(BaseAPIView):
     @extend_schema(
         operation_id="stream_agent_notifications",
         tags=["Notifications"],
-        description="Receive work item comment mentions for the authenticated agent as server-sent events.",
-        parameters=[OpenApiParameter("Last-Event-ID", str, OpenApiParameter.HEADER, required=False)],
+        description="Stream events for the authenticated agent. Protocol 2 defaults to related events.",
+        parameters=[
+            OpenApiParameter("Last-Event-ID", str, OpenApiParameter.HEADER, required=False),
+            OpenApiParameter("protocol", str, required=False, enum=["1", "2"]),
+            OpenApiParameter("level", str, required=False, enum=["related", "project", "workspace"]),
+            OpenApiParameter("project_ids", str, required=False),
+            OpenApiParameter("types", str, required=False),
+        ],
         responses={(200, "text/event-stream"): OpenApiResponse(response=OpenApiTypes.STR)},
     )
     def get(self, request, slug):
@@ -89,16 +96,26 @@ class AgentNotificationStreamEndpoint(BaseAPIView):
         if workspace_id is None or not stream_tokens(request.auth, workspace_id, request.user.id).exists():
             raise PermissionDenied()
 
-        cursor = request.headers.get("Last-Event-ID") or "0-0"
-        if not re.fullmatch(r"[0-9]{1,20}-[0-9]{1,20}", cursor) or any(
-            int(part) > 2**64 - 1 for part in cursor.split("-")
-        ):
-            raise ValidationError({"Last-Event-ID": "Invalid notification event ID."})
+        params = request.query_params
+        has_selection = any(key in params for key in ("level", "project_ids", "types"))
+        protocol = params.get("protocol", "2" if has_selection else "1")
+        cursor = request.headers.get("Last-Event-ID")
+        if protocol == "2":
+            selection = event_selection(request, workspace_id)
+            positions = start_positions(selection, cursor)
+            authorized = stream_tokens(request.auth, workspace_id, request.user.id).aexists
+            content = stream_events(selection, positions, request.user, authorized)
+        elif protocol == "1" and not has_selection:
+            cursor = cursor or "0-0"
+            if not re.fullmatch(r"[0-9]{1,20}-[0-9]{1,20}", cursor) or any(
+                int(part) > 2**64 - 1 for part in cursor.split("-")
+            ):
+                raise ValidationError({"Last-Event-ID": "Invalid notification event ID."})
+            content = stream_notifications(request.auth, workspace_id, request.user, cursor)
+        else:
+            raise ValidationError({"protocol": "Use protocol 2 for event subscriptions."})
 
-        response = StreamingHttpResponse(
-            stream_notifications(request.auth, workspace_id, request.user, cursor),
-            content_type="text/event-stream",
-        )
+        response = StreamingHttpResponse(content, content_type="text/event-stream")
         response["Cache-Control"] = "no-cache, no-transform"
         response["Content-Encoding"] = "identity"
         response["X-Accel-Buffering"] = "no"

@@ -16,6 +16,7 @@ from .draft import (
     DraftIssueCycle,
 )
 from .estimate import Estimate, EstimatePoint
+from .event import PlaneEvent, PlaneEventRecipient
 from .exporter import ExporterHistory
 from .importer import Importer
 from .intake import Intake, IntakeIssue

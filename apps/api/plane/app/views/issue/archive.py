@@ -24,6 +24,7 @@ from plane.app.serializers import (
     IssueDetailSerializer,
 )
 from plane.bgtasks.issue_activities_task import issue_activity
+from plane.events.workitems import bulk_update_workitems, set_workitem_archive
 from plane.db.models import (
     Issue,
     FileAsset,
@@ -272,8 +273,7 @@ class IssueArchiveViewSet(BaseViewSet):
             notification=True,
             origin=base_host(request=request, is_app=True),
         )
-        issue.archived_at = timezone.now().date()
-        issue.save()
+        set_workitem_archive(issue, timezone.now().date(), actor_id=request.user.id, source="web")
 
         return Response({"archived_at": str(issue.archived_at)}, status=status.HTTP_200_OK)
 
@@ -296,8 +296,7 @@ class IssueArchiveViewSet(BaseViewSet):
             notification=True,
             origin=base_host(request=request, is_app=True),
         )
-        issue.archived_at = None
-        issue.save()
+        set_workitem_archive(issue, None, actor_id=request.user.id, source="web")
 
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -338,6 +337,6 @@ class BulkArchiveIssuesEndpoint(BaseAPIView):
             )
             issue.archived_at = timezone.now().date()
             bulk_archive_issues.append(issue)
-        Issue.objects.bulk_update(bulk_archive_issues, ["archived_at"])
+        bulk_update_workitems(bulk_archive_issues, ["archived_at"], actor_id=request.user.id, source="web")
 
         return Response({"archived_at": str(timezone.now().date())}, status=status.HTTP_200_OK)
